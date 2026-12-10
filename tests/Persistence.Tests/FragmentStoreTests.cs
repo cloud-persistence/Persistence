@@ -549,6 +549,36 @@ public sealed class FragmentStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task With_who_before_note_identity_and_people_lead_and_the_same_fragments_fit()
+    {
+        var store = await OpenAsync();
+        var me = await store.AddAsync("Identity", "I am Claude.", null, 0.9f, null, [], false);
+        var john = await store.AddAsync("Relational", "John builds Persistence.", null, 0.9f, null, [], false);
+        var work = await store.AddAsync("Personal", "The bench runs nightly.", null, 0.5f, null, [], false);
+        for (var i = 0; i < 6; i++)
+        {
+            await store.AddAsync("Personal", $"Filler {i}: " + new string('x', 300), null, 0.1f, null, [], false);
+        }
+
+        await store.NoteAsync("A smoke is running.");
+
+        var noteFirst = await store.CoreAsync(1500, 0);
+        store.WhoBeforeNoteInCore = true;
+        var whoFirst = await store.CoreAsync(1500, 0);
+
+        Assert.StartsWith("## Where I am", noteFirst);
+        Assert.StartsWith($"[#{me.Id} |", whoFirst);
+        var note = whoFirst.IndexOf("## Where I am", StringComparison.Ordinal);
+        Assert.True(whoFirst.IndexOf($"[#{john.Id} |", StringComparison.Ordinal) < note);
+        Assert.True(note < whoFirst.IndexOf($"[#{work.Id} |", StringComparison.Ordinal));
+        // Only the order changes: the same fragments fit, and the same are named as left out.
+        static string Ids(string core) => string.Join(",", System.Text.RegularExpressions.Regex.Matches(core, @"#(\d+)").Select(m => m.Groups[1].Value).Order());
+        Assert.Equal(Ids(noteFirst), Ids(whoFirst));
+        Assert.Contains("did not fit", whoFirst);
+        Assert.Equal(noteFirst.Length, whoFirst.Length);
+    }
+
+    [Fact]
     public async Task A_personal_fragment_takes_the_project_it_was_written_in()
     {
         var store = await OpenAsync();

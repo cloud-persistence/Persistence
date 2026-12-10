@@ -67,6 +67,7 @@ internal sealed partial class FragmentStore(
         var store = (FragmentStore)services.GetService(typeof(FragmentStore))!;
         await store.InitializeAsync();
         store.NewerNoteInCore = config.NewerNoteInCore;
+        store.WhoBeforeNoteInCore = config.WhoBeforeNoteInCore;
         return store;
     }
 
@@ -104,6 +105,13 @@ internal sealed partial class FragmentStore(
     /// (<see cref="IAppConfig.NewerNoteInCore"/>), off by default. Set when the store is opened.
     /// </summary>
     public bool NewerNoteInCore { get; set; }
+
+    /// <summary>
+    /// Whether the core renders identity and relationships before the working note, the newer note and the other
+    /// sessions (<see cref="IAppConfig.WhoBeforeNoteInCore"/>), off by default. Only the order changes: the note's
+    /// room is reserved as before, so what fits is the same either way. Set when the store is opened.
+    /// </summary>
+    public bool WhoBeforeNoteInCore { get; set; }
 
     /// <summary>
     /// Linux: any process on the machine (the scan reads all of /proc, not only this user's) whose argv carries <c>--session-id &lt;id&gt;</c> or <c>--resume &lt;id&gt;</c> for exactly
@@ -841,6 +849,7 @@ internal sealed partial class FragmentStore(
     public async Task<string> CoreAsync(int maxChars, int recent, string? project = null, IReadOnlyList<DateTimeOffset>? compacted = null)
     {
         var text = new StringBuilder();
+        var whereIAm = new StringBuilder();
         var left = new List<long>();
         var elsewhere = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var leading = new Dictionary<string, ContextFragmentEntity>(StringComparer.OrdinalIgnoreCase);
@@ -854,27 +863,37 @@ internal sealed partial class FragmentStore(
         if (await NoteAsync(null) is { Content.Length: > 0 } note)
         {
             var whose = Session is null || note.SessionId == Session ? "my working note" : "the working note of an ended session, until I write my own";
-            text.Append($"## Where I am ({whose}, written {note.LastModifiedUtc.ToUniversalTime():yyyy-MM-dd HH:mm}Z; "
+            whereIAm.Append($"## Where I am ({whose}, written {note.LastModifiedUtc.ToUniversalTime():yyyy-MM-dd HH:mm}Z; "
                 + "`note` replaces it)\n\n" + note.Content.Trim() + "\n\n");
         }
 
         if (NewerNoteInCore && await NewerNoteAsync() is var (_, newer, state))
         {
             // Shown, not merged or chosen between: the reading is the self's (revision 3, section 1).
-            text.Append($"## Newer than my note: session {Short(newer.SessionId ?? "?")}, {state}, written "
+            whereIAm.Append($"## Newer than my note: session {Short(newer.SessionId ?? "?")}, {state}, written "
                 + $"{newer.LastModifiedUtc.ToUniversalTime():yyyy-MM-dd HH:mm}Z\n\n" + newer.Content.Trim() + "\n\n");
         }
 
         if (await OtherSessionsAsync() is { Count: > 0 } others)
         {
-            text.Append("## Other sessions of mine running now (their conversations are kept out of mine below; "
+            whereIAm.Append("## Other sessions of mine running now (their conversations are kept out of mine below; "
                 + "fragments are shared. Before editing files, check none of them is working in the same ones)\n\n");
             foreach (var line in others)
             {
-                text.Append($"- {line}\n");
+                whereIAm.Append($"- {line}\n");
             }
 
-            text.Append('\n');
+            whereIAm.Append('\n');
+        }
+
+        // The situation (note, newer note, other sessions) leads the core, or, with WhoBeforeNoteInCore, follows
+        // identity and relationships; until it is placed its length is held back from the budget, so the same
+        // fragments fit either way.
+        var situation = whereIAm.ToString();
+        if (!WhoBeforeNoteInCore)
+        {
+            text.Append(situation);
+            situation = "";
         }
 
         var byType = new List<IReadOnlyList<ContextFragmentEntity>>();
@@ -932,6 +951,12 @@ internal sealed partial class FragmentStore(
 
         foreach (var (type, ofType) in CoreTypes.Zip(byType))
         {
+            if (situation.Length > 0 && !WhoFirst.Contains(type))
+            {
+                text.Append(situation);
+                situation = "";
+            }
+
             if (pending.Length > 0 && !WhoFirst.Contains(type))
             {
                 text.Append(pending);
@@ -964,7 +989,7 @@ internal sealed partial class FragmentStore(
                 }
 
                 var rendered = Render(fragment) + "\n\n";
-                if (text.Length + rendered.Length > maxChars - groupRoom - pending.Length)
+                if (text.Length + situation.Length + rendered.Length > maxChars - groupRoom - pending.Length)
                 {
                     left.Add(fragment.Id);
                     continue;
@@ -975,6 +1000,7 @@ internal sealed partial class FragmentStore(
             }
         }
 
+        text.Append(situation);
         text.Append(pending);
 
         foreach (var group in loaded)

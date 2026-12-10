@@ -555,6 +555,20 @@ class Deployed(unittest.TestCase):
         self.assertEqual(obs.status, "ok")
         self.assertIn(self.first[:7], "\n".join(obs.lines)); self.assertIn("1 commit behind main", "\n".join(obs.lines))
 
+    def test_a_branch_of_its_own_is_named_with_its_commit_and_lead_over_main(self):
+        # claude/self (2026-12-10): the machine says which branch it runs, not only whether it is at main.
+        git(self.repo, "checkout", "-q", "-b", "claude/self")
+        (self.repo / "scripts" / "claude-code" / "hook.py").write_text("# hook.py mine\n")
+        git(self.repo, "commit", "-qam", "mine")
+        git(self.repo, "checkout", "-q", "main")
+        mine = git(self.repo, "rev-parse", "claude/self")
+        (self.installed / "hook.py").write_text("# hook.py mine\n")
+        self.marker.write_text(mine + "\n")
+        self.values["PERSISTENCE_OBSERVE_BRANCH"] = "claude/self"
+        out = "\n".join(self.run_it().lines)
+        self.assertIn(f"hooks: match claude/self {mine[:7]}, 1 ahead of main", out)
+        self.assertIn(f"store: deployed {mine[:7]}, at claude/self {mine[:7]}, 1 ahead of main", out)
+
     def test_no_marker_is_unknown_with_what_was_read(self):
         obs = self.run_it()
         self.assertEqual(obs.status, "unknown"); self.assertIn("which commit is deployed", obs.reason)
@@ -632,6 +646,14 @@ class Switches(unittest.TestCase):
         self.assertIn("EMBEDDING_QUERYTAILCHARS=1200", out)
         self.assertNotIn("STORE_DB", out, "only recall and query switches")
         self.assertNotIn("sekrit", out)
+
+    def test_the_claude_self_switches_show_when_set(self):
+        def run(cmd, cwd=None, timeout=10):
+            return "Environment=PERSISTENCE_WHOBEFORENOTEINCORE=true PERSISTENCE_EMBEDDING_QUERYTAILCHARS=1200\n"
+        values = {"PERSISTENCE_RECALL_ADDRESSED_ONLY": "1", "PERSISTENCE_OBSERVE_STORE_UNIT": "persistence-store"}
+        out = "\n".join(observed.switches({}, ctx(tempfile.mkdtemp(), values, run=run)).lines)
+        self.assertIn("RECALL_ADDRESSED_ONLY=1", out)
+        self.assertIn("WHOBEFORENOTEINCORE=true", out)
 
     def test_an_unreadable_unit_is_unknown(self):
         obs = observed.switches({}, ctx(tempfile.mkdtemp(), {"PERSISTENCE_OBSERVE_STORE_UNIT": "x"}))

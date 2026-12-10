@@ -139,6 +139,22 @@ public class AppConfigTests : EnvironmentVariableTestBase
     }
 
     [Fact]
+    public async Task TheWhoBeforeNoteOrderIsOffByDefaultAndEachStoreCanTurnItOn()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.json");
+        Assert.False((await AppConfig.LoadAsync(missing)).WhoBeforeNoteInCore);
+        Environment.SetEnvironmentVariable("PERSISTENCE_WHOBEFORENOTEINCORE", "true");
+        try
+        {
+            Assert.True((await AppConfig.LoadAsync(missing)).WhoBeforeNoteInCore);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PERSISTENCE_WHOBEFORENOTEINCORE", null);
+        }
+    }
+
+    [Fact]
     public async Task TheNewerNoteBlockIsOffByDefaultAndEachStoreCanTurnItOn()
     {
         // Per store, like PERSISTENCE_PEERNAME and PERSISTENCE_EMBEDDING_ENABLED: set in that store's own service.

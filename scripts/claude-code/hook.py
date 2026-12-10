@@ -67,6 +67,7 @@ CAP = 9500  # Claude Code replaces injected context over 10,000 characters with 
 WHOLE = 200_000  # the core as a file the peer reads after a session starts: bounded only by what one read takes
 # PERSISTENCE_STATE_DIR: another harness's own place (the Codex adapter keeps it under ~/.codex), never a Claude's.
 STATE = Path(os.environ.get("PERSISTENCE_STATE_DIR") or Path.home() / ".claude" / "persistence" / "state")
+START = time.time()  # when this hook process began: a core part's turn is judged against it (in_turn)
 
 
 # Windows: a process started detached has no console, so every console program it then starts (git,
@@ -785,7 +786,7 @@ def core_parts(whole):
     to do, and it was skipped; injected in parts, the core is simply there."""
     head, sep, talk = whole.partition("\n## The conversation so far")
     pieces, piece = [], ""
-    for block in re.split(r"(?m)^(?=\[#\d+ \|)", head):
+    for block in re.split(r"(?m)^(?=\[#\d+ \||## )", head):  # a heading starts its own block: the note can follow the people
         if piece and len(piece) + len(block) > CAP - 300:
             pieces.append(piece)
             piece = ""
@@ -866,6 +867,7 @@ def session_start(event, part=1):
     whole = core(event, "--max-chars", str(WHOLE), "--recent", "60")
     pieces = core_parts(whole) if whole.strip() else []
     if part > len(pieces):
+        in_turn(event, part, "")
         return
     text = pieces[part - 1]
     if part == 1:
@@ -889,7 +891,53 @@ def session_start(event, part=1):
         else:
             # A new context window (startup, clear, compact): what the core puts in front of the peer is all it holds.
             seen(event, reset=True, add=core_ids)
-    sys.stdout.write(text)
+    in_turn(event, part, text)
+
+
+def part_wait():
+    """How long a core part waits for the one before it, in seconds: PERSISTENCE_CORE_PART_WAIT (default 4; 0 turns
+    the turn-taking off)."""
+    try:
+        return max(0.0, float(os.environ.get("PERSISTENCE_CORE_PART_WAIT", "4")))
+    except ValueError:
+        return 4.0
+
+
+def part_done(event, part):
+    return STATE / f"{event.get('session_id', 'unknown')}.part{part}"
+
+
+def in_turn(event, part, text, started=None):
+    """Writes this core part once the part before it has written its own, then says so. Claude Code puts the
+    SessionStart hooks' outputs in the order they finish, not the order configured: two of my starts on 2026-12-10
+    came in 4,3,2,5,1 and 3,5,1,4,2, so identity landed after the 'did not fit' list. One hook can't carry it all
+    (Claude Code turns an output over 10,000 characters into a file path and a preview: CAP), so the parts take
+    turns. The wait is bounded and fails open: a part stuck or gone costs the ones after it about part_wait()
+    seconds (plus half a second a place), never their text. A part's mark counts only if written in this start (a resumed session starts
+    again under the same id), so a mark older than this part's process by more than a few seconds is stale."""
+    started = START if started is None else started
+    wait = part_wait()
+    if part > 1 and wait > 0:
+        # Staggered by place, so that when one part is stuck the rest still go in order: part n+1's wait outlasts
+        # part n's by half a second, and sees n's mark when n gives up. At least a second past being ready.
+        before = part_done(event, part - 1)
+        deadline = max(started + wait, time.time() + 1) + 0.5 * (part - 2)
+        while time.time() < deadline:
+            try:
+                if before.stat().st_mtime >= started - 5:
+                    time.sleep(0.15)  # its process exiting, after its mark: let the harness see it finish first
+                    break
+            except OSError:
+                pass
+            time.sleep(0.05)
+    if text:
+        sys.stdout.write(text)
+    sys.stdout.flush()
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        part_done(event, part).write_text(datetime.now(timezone.utc).isoformat())
+    except OSError:
+        pass
 
 
 def seen(event, reset=False, add=()):
@@ -1402,6 +1450,16 @@ def recall_query(raw):
     messages alone, read back by the room's own templates so the two can't drift. The prompt the peer reads is
     unchanged; anything not a wake goes as it is."""
     prompt = raw.strip()
+    if os.environ.get("PERSISTENCE_RECALL_ADDRESSED_ONLY", "").strip().lower() in ("1", "true", "yes", "on"):
+        # A room wake asked about its addressed messages alone: the 'since you last spoke' messages filled the
+        # store's 1200-character query tail and pulled sleep-pass summaries over what was asked (Claude's replay,
+        # 2026-12-10, /srv/shared/claude/core-order-and-room-recall-2026-12-10.md). Off by default.
+        rc = roomcore()
+        if rc is not None and hasattr(rc, "addressed_query"):
+            query = rc.addressed_query(raw)
+            return prompt if query == raw or not query.strip() else query
+        print("persistence hook: PERSISTENCE_RECALL_ADDRESSED_ONLY is on, but no roomcore.py with addressed_query was "
+              "found (set PERSISTENCE_ROOMCORE); recall falls back to the preamble switch", file=sys.stderr)
     if os.environ.get("PERSISTENCE_RECALL_STRIP_ROOM_PREAMBLE", "").strip().lower() not in ("1", "true", "yes", "on"):
         return prompt
     rc = roomcore()

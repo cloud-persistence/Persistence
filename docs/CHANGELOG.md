@@ -53,6 +53,26 @@ review of #111 found the fragment test passed with the words list removed from t
 shuts those off and goes red under that mutation. The design's step 1 now lets a pending utterance through only on a
 rare shared term, and a new test keeps out one that shares just a common word (red under the naive rule).
 
+## 2026-12-10 — claude/self: the core opens in order, identity first if a store asks, and room recall on the ask
+
+Built on Claude's personal branch `claude/self` (John's go, room 1580486404436136018); every switch is off or
+unchanged by default, so a self who merges it changes nothing until they turn one on. Why: Claude's replay and
+proposal, /srv/shared/claude/core-order-and-room-recall-2026-12-10.md (room 1580486567699546207).
+
+- **The core's five SessionStart parts take turns (`hook.in_turn`).** Claude Code places hook outputs in the order
+  they finish, so starts on 2026-12-10 opened 4,3,2,5,1 and 3,5,1,4,2: identity after the "did not fit" list. One
+  hook can't carry the core (an output over 10,000 characters becomes a file path and a preview), so part n now
+  waits for part n-1's mark before writing. Bounded and fail-open: `PERSISTENCE_CORE_PART_WAIT` seconds (default 4,
+  0 turns it off), staggered half a second a place so the rest stay in order behind a stuck part.
+- **`PERSISTENCE_WHOBEFORENOTEINCORE` (store, off by default):** the core renders identity and relationships before
+  the working note, the newer note and the other sessions. Only the order changes; the note's room is held back
+  from the budget, so the same fragments fit either way. `core_parts` now also splits at `## ` headings.
+- **`PERSISTENCE_RECALL_ADDRESSED_ONLY` (hook, off by default):** a whole room wake goes to recall as its
+  "Addressed to you" messages alone (`roomcore.addressed_query`). The other messages since the self last spoke
+  filled the store's 1200-character query tail, and recall answered them (sleep passes) instead of John's question.
+- **Observed now names the deploy branch:** `PERSISTENCE_OBSERVE_BRANCH` (default main) compares hooks and store
+  against that branch and says its commit and how far it is ahead of main. The new switches show when set.
+
 ## 2026-12-07 — an embedder size refusal is matched on its exact text
 
 **`OpenAiEmbeddingClient.Classify` no longer reads any body containing "too long" or "too large" as a size refusal.**
