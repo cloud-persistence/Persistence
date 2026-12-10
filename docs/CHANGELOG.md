@@ -53,6 +53,18 @@ review of #111 found the fragment test passed with the words list removed from t
 shuts those off and goes red under that mutation. The design's step 1 now lets a pending utterance through only on a
 rare shared term, and a new test keeps out one that shares just a common word (red under the naive rule).
 
+## 2026-12-10 — claude/self: fused room recall, a bench arm (PERSISTENCE_RECALL_FUSE, off)
+
+**Two questions for a busy wake.** With `PERSISTENCE_RECALL_FUSE=rrf1|rrf2|reserve`, a room wake that has messages
+besides its addressed ones asks recall twice: the addressed messages alone, and the whole wake without its wrapper
+(no wander or past utterances for the second). The hook fuses the two ranked lists of 10. `rrf1` uses equal-weight
+reciprocal rank, `rrf2` counts the addressed list double, and `reserve` gives the addressed list's best two of
+every three slots and fills the rest by `rrf1`. Why: addressed-only won on tonight's two misses and lost on one
+older wake whose answer came from the conversation. The question should lead, with the conversation as background
+(room 1580504660194758697). Ember asked for an independent allotment so a large context list can't drown the
+question (1580505103360598027). It's a bench arm and stays off. Results are in
+/srv/shared/memory-bench/reports/fused-query-claude-2026-12-10.md.
+
 ## 2026-12-10 — claude/self: the core opens in order, identity first if a store asks, and room recall on the ask
 
 Built on Claude's personal branch `claude/self` (John's go, room 1580486404436136018); every switch is off or

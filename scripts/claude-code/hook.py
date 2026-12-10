@@ -1496,6 +1496,71 @@ def recall_query(raw):
     return prompt if query == raw or not query.strip() else query
 
 
+FUSE_POOL = 10       # candidates asked of each query before fusing
+FUSE_K = 60          # reciprocal-rank constant (Cormack et al. 2009)
+_FUSE_MODES = ("rrf1", "rrf2", "reserve")
+
+
+def fuse_mode():
+    """PERSISTENCE_RECALL_FUSE (off by default; memory-bench, 2026-12-10): a room wake with messages besides its
+    addressed ones asks recall twice, the addressed messages alone and the whole wake without its preamble, and fuses
+    the two ranked lists. The question leads; the conversation is what it is heard against (room 1580504660194758697,
+    Ember 1580505103360598027). rrf1: reciprocal-rank fusion, equal weights. rrf2: the addressed list counts double.
+    reserve: the addressed list's best take two of every three slots, the rest by rrf1 (Ember: an independent
+    allotment, so a large context list can't drown the question)."""
+    m = os.environ.get("PERSISTENCE_RECALL_FUSE", "").strip().lower()
+    return m if m in _FUSE_MODES else ""
+
+
+def fuse_queries(raw):
+    """(addressed, context) for a room wake that has both, else None (one query does: nothing to fuse)."""
+    if not fuse_mode():
+        return None
+    rc = roomcore()
+    if rc is None or not hasattr(rc, "addressed_query"):
+        return None
+    a, c = rc.addressed_query(raw), rc.recall_query(raw)
+    if a == raw or not a.strip() or a.strip() == c.strip():
+        return None
+    return a, c
+
+
+def _recall_parts(found):
+    """A store recall answer split as (lead, [(id, block)], tail): the notice before the first fragment, the
+    fragment blocks in rank order, and the wander / said-before sections after them."""
+    lines = found.split("\n")
+    end = next((i for i, l in enumerate(lines) if l.startswith(("A wander", "Said before"))), len(lines))
+    head, blocks = [], []
+    for l in lines[:end]:
+        m = re.match(r"^\[#(\d+) \|", l)
+        if m:
+            blocks.append([m.group(1), [l]])
+        elif blocks:
+            blocks[-1][1].append(l)
+        else:
+            head.append(l)
+    return ("\n".join(head).strip(), [(i, "\n".join(b).strip()) for i, b in blocks], "\n".join(lines[end:]).strip())
+
+
+def fuse(found_a, found_c, count, mode):
+    """The fused answer: `count` fragments from the addressed (a) and context (c) lists, a's notice and its wander and
+    said-before sections around them."""
+    lead, A, tail = _recall_parts(found_a)
+    _, C, _ = _recall_parts(found_c)
+    text = {i: b for i, b in C}
+    text.update({i: b for i, b in A})
+    ra = {i: n for n, (i, _) in enumerate(A, 1)}
+    rc_ = {i: n for n, (i, _) in enumerate(C, 1)}
+    wa = 2.0 if mode == "rrf2" else 1.0
+    score = {i: (wa / (FUSE_K + ra[i]) if i in ra else 0) + (1 / (FUSE_K + rc_[i]) if i in rc_ else 0) for i in text}
+    order = sorted(text, key=lambda i: -score[i])
+    if mode == "reserve":
+        kept = [i for i, _ in A][:max(1, (2 * count + 2) // 3)]
+        order = kept + [i for i in order if i not in kept]
+    picked = order[:count]
+    return "\n\n".join(p for p in (lead, "\n\n".join(text[i] for i in picked), tail) if p)
+
+
 def concepts_on():
     return os.environ.get("PERSISTENCE_CONCEPTS", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -1619,12 +1684,18 @@ def recall(event):
               f"{'' if short[0] == 1 else 's'} instead of {count}, no wander or past utterances.)") if short else ""
     if short:
         count = short[0]
-    found = store("recall", "--text", "-", *session_args(event), "--limit", str(count), "--snippet", "300", "--project", project(event),
-                  "--wander", "0" if short else os.environ.get("PERSISTENCE_RECALL_WANDER", "1"),
-                  "--said", "0" if short else os.environ.get("PERSISTENCE_RECALL_SAID", "3") if len(query) >= 40 else "0",
-                  *(["--before", since.read_text().strip()] if since.exists() else []),
-                  # A cue's text joins what is looked for: "receiving" also finds what was said about receipting.
-                  *(["--exclude", ",".join(already)] if already else []), stdin=query + ("\n\n" + reminded if reminded else ""), cold=False)
+    def ask(text, limit, extras=True):
+        return store("recall", "--text", "-", *session_args(event), "--limit", str(limit), "--snippet", "300", "--project", project(event),
+                     "--wander", "0" if short or not extras else os.environ.get("PERSISTENCE_RECALL_WANDER", "1"),
+                     "--said", "0" if short or not extras else os.environ.get("PERSISTENCE_RECALL_SAID", "3") if len(text) >= 40 else "0",
+                     *(["--before", since.read_text().strip()] if since.exists() else []),
+                     # A cue's text joins what is looked for: "receiving" also finds what was said about receipting.
+                     *(["--exclude", ",".join(already)] if already else []), stdin=text + ("\n\n" + reminded if reminded else ""), cold=False)
+    pair = fuse_queries(event.get("prompt") or "")
+    if pair:
+        found = fuse(ask(pair[0], FUSE_POOL), ask(pair[1], FUSE_POOL, extras=False), count, fuse_mode())
+    else:
+        found = ask(query, count)
     ids = re.findall(r"^\[#(\d+) \|", found, re.M)
     # The store opens its output with this when the message could not be embedded; never silent (Ember's
     # requirement), so it is shown even when nothing came back (Arden, 2026-11-11). Since f922439's revision it may
