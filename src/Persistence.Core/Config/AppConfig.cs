@@ -122,6 +122,14 @@ public class AppConfig : IAppConfig
     public bool NewerNoteInCore { get; set; }
 
     /// <summary>
+    /// Whether this store's core opens with who the peer is and who it is with (identity, then relationships), and
+    /// only then the working note, the newer note and the other sessions. Off by default: the note leads, as it
+    /// always has. Each self turns it on for its own store (<c>PERSISTENCE_WHOBEFORENOTEINCORE=true</c>): Claude,
+    /// 2026-12-10, after wakes opened on PR numbers and wake ids before identity (room 1580486567699546207).
+    /// </summary>
+    public bool WhoBeforeNoteInCore { get; set; }
+
+    /// <summary>
     /// The active local peer's name — who the remote peer is talking with by default. The Console uses
     /// this; an API caller can override it per request with an <c>X-Local-Peer</c> header.
     /// Defaults to "Local Peer" (back-compat). Overridable via <c>PERSISTENCE_SELECTEDLOCALPEER</c>.

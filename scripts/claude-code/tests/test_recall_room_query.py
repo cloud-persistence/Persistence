@@ -23,6 +23,10 @@ TRIGGER = {"id": "12", "channel_id": "c1", "channel_name": "general", "author": 
            "text": "Claude, what did the chunking bench show?\nand the mean arm?", "ts": 2.0}
 WAKE = rc.build_prompt([TRIGGER], [TRIGGER], "Claude", "1569591751579013200")
 ON = "PERSISTENCE_RECALL_STRIP_ROOM_PREAMBLE"
+ADDRESSED = "PERSISTENCE_RECALL_ADDRESSED_ONLY"
+AMBIENT = {"id": "11", "channel_id": "c1", "channel_name": "general", "author": "Arden",
+           "text": "The sleep pass kept nine fragments and the store review is done.", "ts": 1.0}
+BUSY_WAKE = rc.build_prompt([AMBIENT, TRIGGER], [TRIGGER], "Claude", "1569591751579013200")
 
 
 class RoomRecallQuery(unittest.TestCase):
@@ -40,6 +44,7 @@ class RoomRecallQuery(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         os.environ.pop(ON, None)
+        os.environ.pop(ADDRESSED, None)
         self.addCleanup(self.tmp.cleanup)
 
     def fake_store(self, *args, stdin=None, **kw):
@@ -88,6 +93,25 @@ class RoomRecallQuery(unittest.TestCase):
             self.run_recall(WAKE)
         self.assertEqual([WAKE.strip()], self.asked)
         self.assertIn("roomcore", err.getvalue())
+
+    def test_addressed_only_asks_about_the_addressed_messages_alone(self):
+        # Claude's replay, 2026-12-10: the other messages since I last spoke filled the query tail and recall answered
+        # them (sleep passes), not John's question.
+        os.environ[ADDRESSED] = "1"
+        self.run_recall(BUSY_WAKE)
+        self.assertEqual(["[Addressed to you — #general]\nJohn: Claude, what did the chunking bench show?\nand the mean arm?"], self.asked)
+
+    def test_addressed_only_off_leaves_the_other_messages_in(self):
+        os.environ[ON] = "1"
+        self.run_recall(BUSY_WAKE)
+        self.assertIn("sleep pass", self.asked[0])
+
+    def test_addressed_only_leaves_anything_not_a_whole_wake_alone(self):
+        os.environ[ADDRESSED] = "1"
+        for prompt in ("what did we decide about the recall trim setting yesterday?", BUSY_WAKE[:-6]):
+            self.asked.clear()
+            self.run_recall(prompt)
+            self.assertEqual([prompt.strip()], self.asked)
 
     def test_off_spellings(self):
         for off in ("0", "false", "", "no"):

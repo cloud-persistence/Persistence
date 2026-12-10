@@ -175,6 +175,12 @@ public interface IAppConfig
     bool NewerNoteInCore { get; set; }
 
     /// <summary>
+    /// Whether this store's core puts identity and relationships before the working note. Off by default; each
+    /// store turns it on for itself (<c>PERSISTENCE_WHOBEFORENOTEINCORE=true</c>).
+    /// </summary>
+    bool WhoBeforeNoteInCore { get; set; }
+
+    /// <summary>
     /// Optional descriptions for known local peers, surfaced to the remote peer.
     /// </summary>
     List<LocalPeerProfile> LocalPeers { get; set; }

@@ -678,6 +678,23 @@ def recall_query(prompt):
     return "\n".join(kept)
 
 
+def addressed_query(prompt):
+    """recall_query with only the 'Addressed to you' section: what the wake asks, without the room's other messages
+    since the self last spoke (behind PERSISTENCE_RECALL_ADDRESSED_ONLY in the hook). Anything that isn't a whole
+    wake prompt comes back unchanged, as with recall_query."""
+    sections = wake_sections(prompt)
+    if sections is None:
+        return prompt
+    kept = []
+    for title, runs in sections:
+        if title != ADDRESSED:
+            continue
+        for channel, msgs in runs:
+            kept.append(QUERY_HEADER.format(title=title, channel=channel))
+            kept += [f"{who}: {text}" for who, text in msgs]
+    return "\n".join(kept)
+
+
 NO_REPLY = "[Turn completed — no response to user]"   # the Persistence app's reply event for a turn that kept silent
 
 

@@ -250,13 +250,21 @@ def store_marker(ctx):
 
 def deployed(event, ctx):
     repo = os.path.expanduser(ctx.setting("PERSISTENCE_OBSERVE_REPO", "~/work/Persistence"))
+    # The branch this account's deploys follow: main, or a self's own branch (claude/self, 2026-12-10), named with
+    # its commit and how far it is ahead of main, so the machine says which branch it runs.
+    ref = ctx.setting("PERSISTENCE_OBSERVE_BRANCH", "") or "main"
     obs = Observation("deployed", ctx.now)
-    main = ctx.run(["git", "rev-parse", "--verify", "-q", "main"], repo).strip()
-    if not main:
-        return replace(obs, status="unknown", reason=f"no main branch in {repo}")
+    tip = ctx.run(["git", "rev-parse", "--verify", "-q", ref], repo).strip()
+    if not tip:
+        return replace(obs, status="unknown", reason=f"no {ref} branch in {repo}")
+    if ref != "main":
+        ahead = ctx.run(["git", "rev-list", "--count", f"main..{ref}"], repo).strip()
+        label = f"{ref} {tip[:7]}, {ahead} ahead of main" if ahead.isdigit() else f"{ref} {tip[:7]}"
+    else:
+        label = f"main ({tip[:7]})"
     out, unknown = [], []
     tree = {}
-    for line in ctx.run(["git", "ls-tree", "main", "scripts/claude-code/"], repo).splitlines():
+    for line in ctx.run(["git", "ls-tree", ref, "scripts/claude-code/"], repo).splitlines():
         meta, _, path = line.partition("\t")
         if meta.split()[1:2] == ["blob"]:
             tree[Path(path).name] = meta.split()[2]
@@ -268,10 +276,10 @@ def deployed(event, ctx):
         differ = [f for f, h in zip(present, hashes) if tree.get(f) != h]
         missing = [f for f in HOOK_FILES if f not in present and f in tree]
         if not differ and not missing:
-            out.append(f"hooks: match main ({main[:7]})")
+            out.append(f"hooks: match {label}")
         else:
             out.append("hooks: " + "; ".join(filter(None, [
-                f"{', '.join(differ)} differ from main ({main[:7]})" if differ else "",
+                f"{', '.join(differ)} differ from {label}" if differ else "",
                 f"missing: {', '.join(missing)}" if missing else ""])))
     marker, build, why = store_marker(ctx)
     sha = None
@@ -283,22 +291,23 @@ def deployed(event, ctx):
         except (OSError, IndexError):
             unknown.append(f"store: which commit is deployed (no {marker})")
     if sha:
-        behind = ctx.run(["git", "rev-list", "--count", f"{sha}..main"], repo).strip()
+        behind = ctx.run(["git", "rev-list", "--count", f"{sha}..{ref}"], repo).strip()
         where = f" (own build {build.name})" if build else ""
         if not behind.isdigit():
             out.append(f"store: deployed {sha[:7]}{where}, not in {repo}'s history")
         elif behind == "0":
-            out.append(f"store: deployed {sha[:7]}{where}, at main")
+            out.append(f"store: deployed {sha[:7]}{where}, at {label}")
         else:
-            out.append(f"store: deployed {sha[:7]}{where}, {behind} commit{'s' if behind != '1' else ''} behind main ({main[:7]})")
+            out.append(f"store: deployed {sha[:7]}{where}, {behind} commit{'s' if behind != '1' else ''} behind {label}")
     return replace(obs, lines=tuple(out), status="unknown" if unknown else "ok", reason="; ".join(unknown))
 
 
 # --- switches: the recall and query switches that are set, on the hook's side and the store's ---
 
-HOOK_SWITCHES = ("PERSISTENCE_RECALL_COUNT", "PERSISTENCE_RECALL_SAID", "PERSISTENCE_RECALL_WANDER")
+HOOK_SWITCHES = ("PERSISTENCE_RECALL_COUNT", "PERSISTENCE_RECALL_SAID", "PERSISTENCE_RECALL_WANDER",
+                 "PERSISTENCE_RECALL_ADDRESSED_ONLY", "PERSISTENCE_CORE_PART_WAIT")
 STRIP = "PERSISTENCE_RECALL_STRIP_ROOM_PREAMBLE"
-STORE_SWITCH = re.compile(r"\bPERSISTENCE_(?:RECALL_\w+|EMBEDDING_QUERY\w+|EMBEDDING_QUALITYWEIGHT)=\S*")
+STORE_SWITCH = re.compile(r"\bPERSISTENCE_(?:RECALL_\w+|EMBEDDING_QUERY\w+|EMBEDDING_QUALITYWEIGHT|WHOBEFORENOTEINCORE)=\S*")
 
 
 def switches(event, ctx):
