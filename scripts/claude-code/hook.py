@@ -777,6 +777,8 @@ def ensure_embedding_server():
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
+SITUATION = ("## Where I am", "## Newer than my note", "## Other sessions of mine")  # core sections no cut may take
+FRAGMENT = re.compile(r"\[#(\d+) \|")
 PARTS = 5  # SessionStart hooks configured, one per part; each injects one piece under CAP
 
 
@@ -785,21 +787,40 @@ def core_parts(whole):
     newest of the conversation. An instruction to read the core from a file was a thing to remember
     to do, and it was skipped; injected in parts, the core is simply there."""
     head, sep, talk = whole.partition("\n## The conversation so far")
-    pieces, piece = [], ""
-    for block in re.split(r"(?m)^(?=\[#\d+ \||## )", head):  # a heading starts its own block: the note can follow the people
-        if piece and len(piece) + len(block) > CAP - 300:
+    blocks = re.split(r"(?m)^(?=\[#\d+ \||## )", head)  # a heading starts its own block: the note can follow the people
+
+    def pack(blocks):
+        pieces, piece = [], ""
+        for block in blocks:
+            if piece and len(piece) + len(block) > CAP - 300:
+                pieces.append(piece)
+                piece = ""
+            piece += block[:CAP - 300]
+        if piece.strip():
             pieces.append(piece)
-            piece = ""
-        piece += block[:CAP - 300]
-    if piece.strip():
-        pieces.append(piece)
+        return pieces
+
+    pieces = pack(blocks)
     # PERSISTENCE_CORE_CHARS bounds what every start and compaction pays for the fragments (default: all the
     # parts the hooks allow); what falls past it is named by id, a `show` or a recall away (the work Claude's
     # 54k-character core, 2026-11-09).
     room = max(1, min(PARTS - 1, int(os.environ.get("PERSISTENCE_CORE_CHARS", str(PARTS * CAP))) // CAP))
     if len(pieces) > room:
         left = re.findall(r"^\[#(\d+) \|", "".join(pieces[room - 1:]), re.M)
-        pieces = pieces[:room - 1] + [f"(Fragments that did not fit: {', '.join('#' + i for i in left)}; `show <id>` reads one.)"]
+        kept = pieces[:room - 1]
+        if any(b.startswith(SITUATION) for b in re.split(r"(?m)^(?=## )", "".join(pieces[room - 1:]))):
+            # The note and the other sessions are never cut for room (a store with WHOBEFORENOTEINCORE puts them
+            # after the people, where the cut falls): the rest make way instead, the latest first, as the cut takes
+            # them (fragments named by id, anything else dropped, as it was).
+            kept_blocks, left = list(blocks), []
+            while len(pack(kept_blocks)) > room - 1:
+                last = max((i for i, b in enumerate(kept_blocks) if not b.startswith(SITUATION)), default=None)
+                if last is None:
+                    break
+                if found := FRAGMENT.match(kept_blocks.pop(last)):
+                    left.insert(0, found[1])
+            kept = pack(kept_blocks)
+        pieces = kept + [f"(Fragments that did not fit: {', '.join('#' + i for i in left)}; `show <id>` reads one.)"]
     if talk.strip():
         talk = sep.lstrip("\n") + talk
         pieces.append(talk if len(talk) <= CAP - 300 else "## The conversation so far (its newest part)\n\n..." + talk[-(CAP - 400):])

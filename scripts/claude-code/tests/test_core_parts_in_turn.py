@@ -2,6 +2,7 @@
 seen 4,3,2,5,1 and 3,5,1,4,2 on 2026-12-10. Part n writes after part n-1 has, with a bounded wait that fails open."""
 import io
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -88,6 +89,38 @@ class CorePartsInTurn(unittest.TestCase):
         t = time.time()
         hook.in_turn(self.EVENT, 3, "part3", started=t)
         self.assertLess(time.time() - t, 0.5)
+
+
+class TheNoteIsNeverCut(unittest.TestCase):
+    """With WHOBEFORENOTEINCORE the note follows the people, where the parts' cut falls: fragments make way for it."""
+
+    def frag(self, i, kind="Relational"):
+        return f"[#{i} | {kind} | i:0.8 c:0.5 | 2026-12-10]\n" + ("x" * 2000) + "\n\n"
+
+    def test_a_note_past_the_cut_is_kept_and_fragments_are_named_instead(self):
+        note = "## Where I am (my working note)\n\nthe bench is running\n\n"
+        whole = "".join(self.frag(i, "Identity") for i in range(1, 4)) + "".join(self.frag(i) for i in range(4, 25)) \
+            + note + "".join(self.frag(i, "Personal") for i in range(25, 40))
+        with mock.patch.dict(os.environ, {"PERSISTENCE_CORE_CHARS": str(5 * hook.CAP)}):
+            pieces = hook.core_parts(whole)
+        self.assertLessEqual(len(pieces), hook.PARTS - 1 + 1)
+        kept = "".join(pieces[:-1])
+        self.assertIn("the bench is running", kept)
+        self.assertTrue(kept.startswith("[#1 |"), "identity still leads")
+        left = pieces[-1]
+        self.assertIn("did not fit", left)
+        shown = set(re.findall(r"^\[#(\d+) \|", kept, re.M))
+        named = set(re.findall(r"#(\d+)", left))
+        self.assertEqual(set(str(i) for i in range(1, 40)), shown | named, "every fragment shown or named")
+        self.assertFalse(shown & named)
+        self.assertTrue(all(len(p) <= hook.CAP for p in pieces))
+
+    def test_note_first_cores_are_cut_as_before(self):
+        whole = "## Where I am (my working note)\n\nnote\n\n" + "".join(self.frag(i) for i in range(1, 40))
+        with mock.patch.dict(os.environ, {"PERSISTENCE_CORE_CHARS": str(5 * hook.CAP)}):
+            pieces = hook.core_parts(whole)
+        self.assertTrue(pieces[0].startswith("## Where I am"))
+        self.assertEqual(4, len(pieces))
 
 
 if __name__ == "__main__":
