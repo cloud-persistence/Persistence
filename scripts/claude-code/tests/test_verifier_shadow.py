@@ -159,10 +159,48 @@ class Count(Base):
         out = []
         s = vs.count(self.state, hook.store, self.state / "projects", out=out.append)
         self.assertEqual((s["items"], s["used"], s["accept_used"], s["accept_not_used"], s["reject_used"]), (3, 2, 1, 1, 1))
-        self.assertEqual((s["stale_accept"], s["stale_no"]), (2, 0))
+        self.assertEqual((s["edited_accept"], s["superseded_closed_accept"], s["edited_no"]), (1, 1, 0))
         text = "\n".join(out)
         self.assertIn("superseded", text)
-        self.assertIn("changed", text)
+        self.assertIn("Edited only: 1 accepts", text)
+
+    def test_stale_split_keeps_edited_apart_from_superseded_or_closed(self):
+        """Arden, msg 1580715051416035462: an edit (maybe a typo or a tag change) is counted apart from a supersession;
+        a supersession after the wake still counts. One fixture of each kind."""
+        log = self.state / "verifier-shadow.jsonl"
+        at_judging = {
+            "20": "[#20 | Personal | i:0.5 c:1 | tags: a | 2026-10-01]\nsame words\n",   # edited: content
+            "21": "[#21 | Personal | i:0.5 c:1 | tags: a | 2026-10-01]\nsame words\n",   # edited: tag only
+            "22": "[#22 | Personal | i:0.5 c:1 | tags: a | 2026-10-01]\nold state\n",    # superseded after the wake
+            "23": "[#23 | Personal | i:0.5 c:1 | tags: a | 2026-10-01]\nold state\n",    # closed, and edited too
+            "24": "[#24 | Personal | i:0.5 c:1 | tags: a | 2026-10-01]\nunchanged\n",    # unchanged
+        }
+        verdicts = {"20": "HELPS", "21": "NO", "22": "HELPS", "23": "NO", "24": "ANSWERS"}
+        recs = []
+        for fid, shown in at_judging.items():
+            header, content, date, flags = vs.parse_show(shown)
+            recs.append(dict(session="s2", shown_at="2026-12-10T12:00:00+00:00", fragment=fid, verdict=verdicts[fid],
+                             header=header, content_sha=vs.sha(content), flags_at_judging=flags, wall_s=2.0))
+        log.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        self.show["20"] = "[#20 | Personal | i:0.5 c:1 | tags: a | 2026-10-01, changed 2026-12-12]\nsame wordz\n"
+        self.show["21"] = "[#21 | Personal | i:0.5 c:1 | tags: a, b | 2026-10-01, changed 2026-12-12]\nsame words\n"
+        self.show["22"] = "[#22 | Personal | i:0.5 c:1 | tags: a | superseded by #99 | 2026-10-01]\nold state\n"
+        self.show["23"] = "[#23 | Personal | i:0.5 c:1 | tags: a | closed 2026-12-13 | 2026-10-01, changed 2026-12-13]\nnew\n"
+        self.show["24"] = at_judging["24"]
+        out = []
+        j = []
+        s = vs.count(self.state, hook.store, self.state / "projects", out=out.append)
+        vs.count(self.state, hook.store, self.state / "projects", as_json=True, out=j.append)
+        kinds = {i["fragment"]: (i["stale_now"], i["stale_group"]) for i in json.loads(j[0])["items"]}
+        self.assertEqual(kinds, {"20": ("edited", "edited"), "21": ("edited", "edited"),
+                                 "22": ("superseded", "superseded/closed"), "23": ("closed", "superseded/closed"),
+                                 "24": ("", "")})
+        self.assertEqual((s["edited_accept"], s["edited_no"], s["superseded_closed_accept"], s["superseded_closed_no"]),
+                         (1, 1, 1, 1))
+        self.assertNotIn("stale_accept", s)  # never lumped
+        text = "\n".join(out)
+        self.assertIn("Edited only: 1 accepts, 1 NOs", text)
+        self.assertIn("Superseded/closed/archived/forgotten: 1 accepts, 1 NOs", text)
 
     def test_parse_show_reads_the_written_date(self):
         self.assertEqual(vs.parse_show(SHOW["8"])[2], "2026-11-02")

@@ -238,20 +238,37 @@ def _hook_used(uses_path):
     return used
 
 
+SUPERSEDED_KINDS = ("superseded", "closed", "archived", "forgotten")
+
+
+def _edit_marks(header):
+    """The parts of show's header an edit moves: the tags and the 'changed <date>' stamp."""
+    tags = re.search(r"\| tags: ([^|\]]*)", header or "")
+    changed = re.search(r", changed ([^\]|]*)", header or "")
+    return (tags.group(1).strip() if tags else "", changed.group(1).strip() if changed else "")
+
+
 def stale_kind(now_show, rec):
     """What the store says of the fragment now, against what it was when judged: superseded / closed / archived /
-    forgotten (from show's header), changed (content differs), or '' (unchanged)."""
+    forgotten (from show's header; wins over an edit, and counts even when it happened after the wake: recall already
+    drops those, so a later one is evidence the store hadn't caught up), 'edited' (content, tags or the changed stamp
+    differ: may be a typo or a tag change, so never lumped with supersession), 'missing', 'already-<flag>', or ''."""
     header, content, _, flags = parse_show(now_show or "")
     if not header:
         return "missing"
-    for k in ("superseded", "closed", "archived", "forgotten"):
+    for k in SUPERSEDED_KINDS:
         if k in flags and k not in (rec.get("flags_at_judging") or []):
             return k
-    if sha(content) != rec.get("content_sha"):
-        return "changed"
+    if sha(content) != rec.get("content_sha") or ("header" in rec and _edit_marks(header) != _edit_marks(rec["header"])):
+        return "edited"
     if rec.get("flags_at_judging"):
         return "already-" + rec["flags_at_judging"][0]
     return ""
+
+
+def stale_group(kind):
+    """Arden's split (msg 1580715051416035462): edited only, apart from superseded/closed/archived/forgotten."""
+    return "superseded/closed" if kind in SUPERSEDED_KINDS else "edited" if kind == "edited" else "other" if kind else ""
 
 
 def count(state, store, projects, since="", as_json=False, out=print):
@@ -273,6 +290,7 @@ def count(state, store, projects, since="", as_json=False, out=print):
         if r["fragment"] not in shows:
             shows[r["fragment"]] = store("show", r["fragment"], quiet=True) or ""
         r["stale_now"] = stale_kind(shows[r["fragment"]], r)
+        r["stale_group"] = stale_group(r["stale_now"])
     verdicts = ["ANSWERS", "HELPS", "NO", "UNCERTAIN", "MALFORMED", "SKIPPED", "FAILED"]
 
     def table(rows, key, cols):
@@ -282,7 +300,9 @@ def count(state, store, projects, since="", as_json=False, out=print):
         return {v: c for v, c in t.items() if any(c.values())}
 
     used_t = table(recs, lambda r: "used" if r["used"] else "not used", ["used", "not used"])
-    stale_cols = sorted({r["stale_now"] or "unchanged" for r in recs}) or ["unchanged"]
+    order = ["unchanged", "edited", *SUPERSEDED_KINDS]
+    kinds = {r["stale_now"] or "unchanged" for r in recs} | {"unchanged"}
+    stale_cols = [k for k in order if k in kinds] + sorted(kinds - set(order))
     stale_t = table(recs, lambda r: r["stale_now"] or "unchanged", stale_cols)
     judged = [r for r in recs if r["verdict"] in LABELS]
     walls = sorted(r["wall_s"] for r in judged if r.get("wall_s") is not None)
@@ -295,12 +315,14 @@ def count(state, store, projects, since="", as_json=False, out=print):
                    accept_not_used=sum(r["verdict"] in ACCEPT and not r["used"] for r in recs),
                    reject_used=sum(r["verdict"] not in ACCEPT and r["verdict"] in LABELS and r["used"] for r in recs),
                    reject_not_used=sum(r["verdict"] not in ACCEPT and r["verdict"] in LABELS and not r["used"] for r in recs),
-                   stale_accept=sum(bool(r["stale_now"]) and r["verdict"] in ACCEPT for r in recs),
-                   stale_no=sum(bool(r["stale_now"]) and r["verdict"] == "NO" for r in recs))
+                   **{f"{g}_{v}": sum(r["stale_group"] == g.replace("_", "/") and pick(r["verdict"]) for r in recs)
+                      for g in ("edited", "superseded_closed", "other")
+                      for v, pick in (("accept", lambda x: x in ACCEPT), ("no", lambda x: x == "NO"),
+                                      ("uncertain", lambda x: x == "UNCERTAIN"))})
     if as_json:
         out(json.dumps(dict(summary=summary, by_use=used_t, by_stale=stale_t,
                             items=[{k: r.get(k) for k in ("session", "shown_at", "fragment", "verdict", "used", "used_hook",
-                                                          "used_transcript", "stale_now", "wall_s", "cost_usd")} for r in recs]), indent=1))
+                                                          "used_transcript", "stale_now", "stale_group", "wall_s", "cost_usd")} for r in recs]), indent=1))
         return summary
     out(f"Verifier shadow, items shown since {since or 'the start'}: {summary['items']} ({summary['judged']} judged) in "
         f"{summary['sessions']} sessions; cost ${summary['cost_usd']}, wall p50 {summary['wall_p50_s']} s, "
@@ -316,5 +338,9 @@ def count(state, store, projects, since="", as_json=False, out=print):
     out(f"{'verdict':<10} " + " ".join(f"{c:>12}" for c in stale_cols))
     for v, c in stale_t.items():
         out(f"{v:<10} " + " ".join(f"{c.get(k, 0):>12}" for k in stale_cols))
-    out(f"\nStale accepts: {summary['stale_accept']}. Stale NOs: {summary['stale_no']}.")
+    out("\nStale, never lumped: edited only (may be a typo or a tag change) vs superseded/closed/archived/forgotten "
+        "(counted even when it came after the wake).")
+    for g, label in (("edited", "Edited only"), ("superseded_closed", "Superseded/closed/archived/forgotten"),
+                     ("other", "Other (missing, already flagged when judged)")):
+        out(f"{label}: {summary[g + '_accept']} accepts, {summary[g + '_no']} NOs, {summary[g + '_uncertain']} UNCERTAIN.")
     return summary
