@@ -68,6 +68,12 @@ class CorePartsInTurn(unittest.TestCase):
         self.assertEqual([f"part{n}" for n in range(2, 6)], self.order)
         self.assertLess(took, 4)
 
+    def test_parts_slow_to_be_ready_still_wait_their_turn(self):
+        # 2026-12-10 08:13Z: each part took ~10 s to build the core, longer than the wait; counted from the process
+        # start, the wait had run out before any part was ready. It counts from being ready.
+        self.run_parts({1: 4.0, 2: 2.6, 3: 2.5, 4: 2.4, 5: 2.7})  # ready past the wait (2) from the start
+        self.assertEqual([f"part{n}" for n in range(1, 6)], self.order)
+
     def test_a_mark_from_an_earlier_start_is_not_this_ones(self):
         # A resumed session starts again under the same id: last start's mark must not let part 2 go first.
         mark = hook.part_done(self.EVENT, 1)

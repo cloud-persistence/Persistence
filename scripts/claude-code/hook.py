@@ -916,12 +916,13 @@ def session_start(event, part=1):
 
 
 def part_wait():
-    """How long a core part waits for the one before it, in seconds: PERSISTENCE_CORE_PART_WAIT (default 4; 0 turns
-    the turn-taking off)."""
+    """How long a core part, once ready, waits for the one before it, in seconds: PERSISTENCE_CORE_PART_WAIT
+    (default 10; 0 turns the turn-taking off). Part 1 does the most (the speaker, the hook server, the embedder) and
+    is usually last to be ready; a part stuck past this costs a start that long, never the text."""
     try:
-        return max(0.0, float(os.environ.get("PERSISTENCE_CORE_PART_WAIT", "4")))
+        return max(0.0, float(os.environ.get("PERSISTENCE_CORE_PART_WAIT", "10")))
     except ValueError:
-        return 4.0
+        return 10.0
 
 
 def part_done(event, part):
@@ -934,15 +935,18 @@ def in_turn(event, part, text, started=None):
     came in 4,3,2,5,1 and 3,5,1,4,2, so identity landed after the 'did not fit' list. One hook can't carry it all
     (Claude Code turns an output over 10,000 characters into a file path and a preview: CAP), so the parts take
     turns. The wait is bounded and fails open: a part stuck or gone costs the ones after it about part_wait()
-    seconds (plus half a second a place), never their text. A part's mark counts only if written in this start (a resumed session starts
+    seconds past being ready (plus half a second a place), never their text. A part's mark counts only if written in this start (a resumed session starts
     again under the same id), so a mark older than this part's process by more than a few seconds is stale."""
     started = START if started is None else started
     wait = part_wait()
     if part > 1 and wait > 0:
-        # Staggered by place, so that when one part is stuck the rest still go in order: part n+1's wait outlasts
-        # part n's by half a second, and sees n's mark when n gives up. At least a second past being ready.
+        # Counted from when this part is ready, not from when its process began: each part builds the whole core,
+        # and five at once took about 10 s apiece on a busy store (2026-12-10 08:13Z), so a wait counted from the
+        # start had run out before any part was ready, and the parts went in finishing order as before. Staggered by
+        # place, so that when one part is stuck the rest still go in order: part n+1's wait outlasts part n's by
+        # half a second, and sees n's mark when n gives up.
         before = part_done(event, part - 1)
-        deadline = max(started + wait, time.time() + 1) + 0.5 * (part - 2)
+        deadline = time.time() + wait + 0.5 * (part - 2)
         while time.time() < deadline:
             try:
                 if before.stat().st_mtime >= started - 5:
