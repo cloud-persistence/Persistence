@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 INSTALLED = Path(__file__).resolve().parent  # the hook files sit together, as deploy-remote.sh installs them
-HOOK_FILES = ("hook.py", "coordination.py", "claims.py", "cwd_exec.py", "run_line.py", "observed.py")
+HOOK_FILES = ("hook.py", "coordination.py", "claims.py", "cwd_exec.py", "run_line.py", "observed.py", "verifier_shadow.py")
 STATUSES = ("ok", "unknown", "error")
 MAX_LINES = 6        # per observation, enforced by render() whatever a source returns
 MAX_LINE_CHARS = 200

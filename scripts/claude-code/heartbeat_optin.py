@@ -35,7 +35,8 @@ from pathlib import Path
 # (claims spawns through it). An old copy of any of them runs the new heartbeat against old rules. A test holds this
 # equal to deploy-remote.sh's list. concepts.py (concept-first recall's extractor) is loaded by `hook.py concepts` only,
 # not by the beat, but it is installed with the rest, so it is checked with the rest.
-DEPLOYED = ("heartbeat.py", "coordination.py", "claims.py", "cwd_exec.py", "run_line.py", "hook.py", "observed.py", "concepts.py")
+DEPLOYED = ("heartbeat.py", "coordination.py", "claims.py", "cwd_exec.py", "run_line.py", "hook.py", "observed.py", "concepts.py",
+            "verifier_shadow.py")
 
 
 @dataclass

@@ -498,6 +498,10 @@ def keep(event):
     if remote():
         pull_backup(remote())
     start_concept_catch_up()
+    try:  # the verifier in shadow: judges what recall showed, in a detached process
+        shadow().start_drain(STATE, Path(__file__).resolve())
+    except Exception:  # noqa: BLE001
+        pass
     return said
 
 
@@ -1665,6 +1669,15 @@ def short_wake_budget(raw, count):
     return cut, chars
 
 
+def shadow():
+    """The verifier in shadow (verifier_shadow.py, PERSISTENCE_VERIFIER_SHADOW, off by default): logs a verdict for each
+    fragment recall shows, after the turn, and cuts nothing."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import verifier_shadow
+
+    return verifier_shadow
+
+
 def recall(event):
     keep_soon(event)
     count = int(os.environ.get("PERSISTENCE_RECALL_COUNT", "3"))
@@ -1723,6 +1736,10 @@ def recall(event):
         return
     seen(event, add=ids)
     record_shown(event, "recall", ids)
+    try:  # the verifier in shadow: queued here, judged after the turn; it can never change or stop what recall shows
+        shadow().enqueue(STATE, event.get("session_id", ""), "recall", pair[0] if pair else query, ids)
+    except Exception:  # noqa: BLE001
+        pass
     # Concepts first (John, room 1571675418992582787: "concept front and center with fragment evidence"); the block
     # is bounded by the store (concept-usefulness-contract.md §2), so recall below keeps its own room.
     text = (concepts + "\n\n" if concepts else "") + ("Cued by this message (a reminder you set for words like these):\n\n" + reminded + "\n\n" if reminded else "") + (
@@ -3553,6 +3570,14 @@ def main():
         sys.exit(cli(sys.argv[2:]))
     if sys.argv[1] == "uses":  # `uses [days]`: what recall and the cues showed, and how much of it a turn then used
         uses_report(int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        return
+    if sys.argv[1] == "shadow-drain":  # started detached by the Stop hook: the verifier judges what recall showed
+        shadow().drain(STATE, store)
+        return
+    if sys.argv[1] == "shadow-count":  # `shadow-count [--since <iso>] [--json]`: the shadow week's counts
+        a = sys.argv[2:]
+        shadow().count(STATE, store, Path.home() / ".claude" / "projects",
+                       since=a[a.index("--since") + 1] if "--since" in a else "", as_json="--json" in a)
         return
     if sys.argv[1] == "index":  # `index <cwd>`: the project's symbol index built whole, by the detached process `symbols` starts
         symbols({"cwd": sys.argv[2]}, inline=True)

@@ -40,6 +40,21 @@ for `send` routing whatever happens to recall scope. A folder that is no reposit
 The name cache moves to `repo-names.json`, since every account's `repo-of.json` holds the wrong names. Split out of
 PR #118 at Arden's request (review 6302010469).
 
+## 2026-12-10 — claude/self: the verifier in shadow (PERSISTENCE_VERIFIER_SHADOW, off by default)
+
+**A verdict for everything recall shows, and nothing cut.** This is a one-week trial agreed in the room (Claude msg
+1580710484644986933, Arden msg 1580710613267648523). The trial comes after the held-out run, where accept/reject was
+32/38 and stale current state was the weak spot. With the switch on, recall appends one queue line (session, time,
+query, ids). It prints nothing, and the hook ignores any failure there. A test checks that recall's output is the same
+bytes with the switch off and on. The Stop hook (`keep`, async) starts a detached `hook.py shadow-drain`. It judges
+each queued item with Ember's frozen verifier prompt (sha d5847518…, embedded and checked before every call) through
+the held-out run's `claude -p` Haiku 5.5 call, unchanged. Each judgement goes to `state/verifier-shadow.jsonl` with
+its verdict, raw answer, wall time, thinking tokens and cost. `hook.py shadow-count [--since <iso>]` gives the
+week's counts in two splits. The first is the verdict by whether the wake used the item: the hook's own used-record,
+or the id cited in the session's transcript after it was shown. The second, Arden's ask, is the verdict by stale
+state: the fragment was superseded, closed, archived, forgotten or changed in the store since it was judged.
+`verifier_shadow.py` is a new hook file, added to deploy-remote.sh's list and to the opt-in and observed checks.
+
 ## 2026-12-10 — pinned: what recall finds before a vector exists
 
 **Two tests pin what keyword recall does for an item that has no vector yet.** Nothing in the behaviour changed. An

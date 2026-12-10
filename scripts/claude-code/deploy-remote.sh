@@ -330,7 +330,7 @@ install_shared="sudo tar -xzf $stage/store.tgz -C /opt/persistence/store
 # ~/.claude/persistence. A Codex self (Ember) keeps its hook and state under ~/.codex/persistence and runs no
 # persistence-heartbeat@ unit, so naming one would install files and seed a ledger-since nothing of theirs reads; their
 # files change through them (#14953).
-py=(hook.py coordination.py claims.py cwd_exec.py run_line.py observed.py heartbeat.py concepts.py)
+py=(hook.py coordination.py claims.py cwd_exec.py run_line.py observed.py heartbeat.py concepts.py verifier_shadow.py)
 ssh "$host" "mkdir -m 700 $stage"
 scp -q "$work/store.tgz" "${py[@]/#/$repo/scripts/claude-code/}" "$repo/scripts/claude-code/install-hooks.sh" "$host:$stage/"
 if [ -n "$shared" ]; then pre=$preflight_shared install=$install_shared; else pre=$preflight install=$install_own; fi
